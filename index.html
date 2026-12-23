@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Chat</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <main id="welcome" class="welcome" aria-label="Welcome">
+      <img class="welcome-logo" src="assets/hello.svg" alt="Hello">
+      <button id="welcome-auth-button" class="welcome-button" type="button">Continue with Google</button>
+    </main>
+    <main id="chat" class="chat" aria-label="Chat room" hidden>
+      <header class="topbar"><h1>General</h1><button id="profile-button" class="profile-button profile-avatar-button" type="button" aria-label="Edit my profile" disabled><img id="header-avatar" alt=""></button><button id="auth-button" class="profile-button" type="button">Continue with Google</button></header>
+      <section id="messages" class="messages" aria-live="polite"></section>
+      <form id="composer" class="composer">
+        <div class="composer-input">
+          <label class="upload" for="photo" title="Add image"><span class="upload-symbol">+</span><span class="sr-only">Add image</span></label>
+          <input id="photo" type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden>
+          <div id="previews" class="previews" hidden></div>
+          <textarea id="message" rows="1" placeholder="Write a message" aria-label="Message"></textarea>
+        </div>
+        <button type="submit">Send</button>
+      </form>
+    </main>
+    <dialog id="image-dialog" class="image-dialog" aria-label="Enlarged image">
+      <button id="close-image" class="image-close" type="button" aria-label="Close image"></button>
+      <img id="enlarged-image" alt="Shared image enlarged">
+    </dialog>
+    <dialog id="profile-dialog">
+      <form id="profile-form" method="dialog">
+        <div class="dialog-header"><h2>My profile</h2><button id="close-profile" type="button" aria-label="Close">×</button></div>
+        <label for="profile-name">Display name</label>
+        <input id="profile-name" maxlength="32" placeholder="Your name" required>
+        <label for="profile-photo">Profile picture</label>
+        <div class="profile-photo-line"><img id="profile-preview" class="profile-preview" alt="Profile preview"><input id="profile-photo" type="file" accept="image/jpeg,image/png,image/gif,image/webp"></div>
+        <label for="profile-bio">Bio</label>
+        <textarea id="profile-bio" rows="3" maxlength="500" placeholder="Tell us about yourself"></textarea>
+        <label for="profile-website">Website</label>
+        <input id="profile-website" type="url" maxlength="2048" placeholder="https://example.com">
+        <button class="save-profile" type="submit">Save</button>
+      </form>
+    </dialog>
+    <dialog id="view-profile-dialog" aria-labelledby="view-profile-name">
+      <div class="view-profile">
+        <button id="close-view-profile" class="view-profile-close" type="button" aria-label="Close profile">×</button>
+        <div id="view-profile-avatar" class="view-profile-avatar" aria-hidden="true"></div>
+        <h2 id="view-profile-name"></h2>
+        <p id="view-profile-bio" class="view-profile-bio"></p>
+        <a id="view-profile-website" target="_blank" rel="noopener noreferrer" hidden></a>
+      </div>
+    </dialog>
+    <dialog id="edit-dialog">
+      <form id="edit-form" method="dialog">
+        <div class="dialog-header"><h2>Edit message</h2><button id="close-edit" type="button" aria-label="Close">×</button></div>
+        <textarea id="edit-text" rows="4" maxlength="4000" aria-label="Message"></textarea>
+        <div class="dialog-footer"><button id="cancel-edit" type="button" class="secondary-button">Cancel</button><button class="save-profile" type="submit">Save changes</button></div>
+      </form>
+    </dialog>
+    <dialog id="delete-dialog">
+      <form id="delete-form" method="dialog">
+        <div class="dialog-header"><h2>Delete message?</h2><button id="close-delete" type="button" aria-label="Close">×</button></div>
+        <p class="hint">This action cannot be undone.</p>
+        <div class="dialog-footer"><button id="cancel-delete" type="button" class="secondary-button">Cancel</button><button class="delete-confirm" type="submit">Delete</button></div>
+      </form>
+    </dialog>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
