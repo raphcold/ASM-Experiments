@@ -48,12 +48,22 @@ function renderPreviews() {
 }
 
 async function loadMessages() { const { data, error } = await supabase.from('messages').select('*').order('created_at'); if (error) throw error; savedMessages = data; render(); }
+async function loadProfile() {
+  const { data, error } = await supabase.from('profiles').select('username, avatar').eq('id', currentUser.id).maybeSingle();
+  if (error) throw error;
+  if (data) { profile = { name: data.username, avatar: data.avatar || '' }; return; }
+  const name = currentUser.user_metadata?.full_name || currentUser.user_metadata?.name || currentUser.email?.split('@')[0] || 'Anonymous';
+  const avatar = currentUser.user_metadata?.avatar_url || '';
+  const { error: saveError } = await supabase.from('profiles').insert({ id: currentUser.id, username: name, avatar });
+  if (saveError) throw saveError;
+  profile = { name, avatar };
+}
 async function upload(file, folder = '') { const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg'; const name = `${folder}${crypto.randomUUID()}.${extension}`; const { error } = await supabase.storage.from('chat-images').upload(name, file, { contentType: file.type, upsert: false }); if (error) throw error; return supabase.storage.from('chat-images').getPublicUrl(name).data.publicUrl; }
 
 profileButton.onclick = () => { profileName.value = profile.name; pendingAvatar = null; showAvatar(profilePreview, profile.name); profileDialog.showModal(); };
 document.querySelector('#close-profile').onclick = () => profileDialog.close();
 profilePhoto.onchange = () => { const file = profilePhoto.files[0]; if (!file) return; if (file.size > 5 * 1024 * 1024) return alert('The picture must be smaller than 5 MB.'); pendingAvatar = file; profilePreview.src = URL.createObjectURL(file); };
-profileForm.addEventListener('submit', async event => { event.preventDefault(); const name = profileName.value.trim(); if (!name) return; try { const avatar = pendingAvatar ? await upload(pendingAvatar, 'avatars/') : profile.avatar; profile = { name, avatar }; localStorage.setItem(profileKey, JSON.stringify(profile)); await supabase.auth.updateUser({ data: { display_name: name, avatar_url: avatar } }); profileDialog.close(); } catch (error) { alert(`Unable to save the profile picture: ${error.message}`); } });
+profileForm.addEventListener('submit', async event => { event.preventDefault(); const name = profileName.value.trim(); if (!name) return; try { const avatar = pendingAvatar ? await upload(pendingAvatar, 'avatars/') : profile.avatar; const { error } = await supabase.from('profiles').upsert({ id: currentUser.id, username: name, avatar, updated_at: new Date().toISOString() }); if (error) throw error; profile = { name, avatar }; localStorage.setItem(profileKey, JSON.stringify(profile)); profileDialog.close(); } catch (error) { alert(`Unable to save the profile picture: ${error.message}`); } });
 
 photoInput.addEventListener('change', () => { const files = [...photoInput.files].filter(file => file.type.startsWith('image/') && file.size <= 5 * 1024 * 1024); attachments.push(...files); photoInput.value = ''; renderPreviews(); });
 field.addEventListener('input', () => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; });
@@ -71,8 +81,7 @@ async function updateSession(session) {
   field.disabled = !currentUser;
   form.querySelector('button[type="submit"]').disabled = !currentUser;
   if (!currentUser) return showEmpty('Sign in with Google to join the chat.');
-  profile.name = currentUser.user_metadata?.display_name || currentUser.user_metadata?.full_name || profile.name;
-  profile.avatar = currentUser.user_metadata?.avatar_url || profile.avatar;
+  await loadProfile();
   await loadMessages();
 }
 authButton.onclick = async () => {
