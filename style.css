@@ -171,6 +171,7 @@ dialog.image-dialog { width: 100%; max-width: none; height: 100%; max-height: no
 .composer button[type="submit"] { background: #FFFFF7; border-color: #FFFFF7; color: #032346; }
 .composer button[type="submit"]:hover { background: #FFFFF7; border-color: #FFFFF7; color: #397aaa; }
 #edit-form .save-profile:hover { background: #FFFFF7; border-color: #FFFFF7; color: #397aaa; }
+#profile-form .save-profile:hover { background: #FFFFF7; border-color: #FFFFF7; color: #397aaa; }
 .reaction-toggle.is-open { position: relative; width: 30px; height: 30px; padding: 0; }
 .reaction-toggle.is-open::before, .reaction-toggle.is-open::after { content: ''; position: absolute; top: 50%; left: 50%; width: 12px; height: 1.5px; border-radius: 2px; background: currentColor; }
 .reaction-toggle.is-open::before { transform: translate(-50%, -50%) rotate(45deg); }
