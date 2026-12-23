@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Salon</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <main class="chat" aria-label="Salon de discussion">
+      <header class="topbar"><span class="hash">#</span><h1>général</h1></header>
+      <section id="messages" class="messages" aria-live="polite"></section>
+      <form id="composer" class="composer">
+        <label class="upload" for="photo" title="Ajouter une image">+<span class="sr-only">Ajouter une image</span></label>
+        <input id="photo" type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple hidden>
+        <div id="previews" class="previews" hidden></div>
+        <textarea id="message" rows="1" placeholder="Envoyer un message dans # général" aria-label="Message"></textarea>
+        <button type="submit">Envoyer</button>
+      </form>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
