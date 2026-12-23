@@ -6,84 +6,60 @@ const field = document.querySelector('#message');
 const photoInput = document.querySelector('#photo');
 const previews = document.querySelector('#previews');
 const messages = document.querySelector('#messages');
+const profileDialog = document.querySelector('#profile-dialog');
+const profileForm = document.querySelector('#profile-form');
+const profileName = document.querySelector('#profile-name');
+const profilePhoto = document.querySelector('#profile-photo');
+const profilePreview = document.querySelector('#profile-preview');
 const configured = SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY;
 const supabase = configured ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY) : null;
+const profileKey = 'asm-chat-profile';
 let attachments = [];
 let savedMessages = [];
+let profile = JSON.parse(localStorage.getItem(profileKey) || '{"name":"Anonymous","avatar":""}');
+let pendingAvatar = null;
+if (profile.name === 'Anonyme') profile.name = 'Anonymous';
 
-function showEmpty(text = 'Écrivez le premier message.') {
-  messages.innerHTML = `<div class="empty"><strong>Bienvenue dans # général</strong>${text}</div>`;
-}
+function initials(name) { return name.trim().slice(0, 2).toUpperCase() || '?'; }
+function showAvatar(image, name) { image.src = profile.avatar || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="100%" height="100%" fill="#5865f2"/><text x="50%" y="56%" dominant-baseline="middle" text-anchor="middle" fill="white" font-family="Arial" font-size="28">${initials(name)}</text></svg>`)}`; }
+function showEmpty(text = 'Write the first message.') { messages.innerHTML = `<div class="empty"><strong>Welcome to # general</strong>${text}</div>`; }
 
 function render() {
   messages.replaceChildren();
   if (!savedMessages.length) return showEmpty();
-  savedMessages.forEach(({ text, images, created_at }) => {
-    const item = document.createElement('article');
-    item.className = 'message';
-    item.innerHTML = `<div class="avatar">VO</div><div><div class="message-meta"><span class="author">Vous</span><time class="time">${new Date(created_at).toLocaleString('fr-FR')}</time></div></div>`;
-    const content = item.lastElementChild;
+  savedMessages.forEach(({ text, images, created_at, author = 'Anonymous', avatar = '' }) => {
+    const item = document.createElement('article'); item.className = 'message';
+    const avatarBox = document.createElement('div'); avatarBox.className = 'avatar';
+    if (avatar) { const image = new Image(); image.src = avatar; image.alt = `${author}'s profile picture`; avatarBox.replaceWith(image); image.className = 'avatar'; item.append(image); } else { avatarBox.textContent = initials(author); item.append(avatarBox); }
+    const content = document.createElement('div'); content.innerHTML = `<div class="message-meta"><span class="author"></span><time class="time">${new Date(created_at).toLocaleString('fr-FR')}</time></div>`; content.querySelector('.author').textContent = author; item.append(content);
     if (text) { const paragraph = document.createElement('p'); paragraph.className = 'text'; paragraph.textContent = text; content.append(paragraph); }
-    if (images?.length) {
-      const grid = document.createElement('div'); grid.className = 'image-grid';
-      images.forEach(src => { const image = new Image(); image.src = src; image.alt = 'Image envoyée'; grid.append(image); });
-      content.append(grid);
-    }
+    if (images?.length) { const grid = document.createElement('div'); grid.className = 'image-grid'; images.forEach(src => { const image = new Image(); image.src = src; image.alt = 'Shared image'; grid.append(image); }); content.append(grid); }
     messages.append(item);
   });
   messages.scrollTop = messages.scrollHeight;
 }
 
 function renderPreviews() {
-  previews.replaceChildren();
-  previews.hidden = !attachments.length;
-  attachments.forEach((file, index) => {
-    const wrap = document.createElement('div'); wrap.className = 'preview';
-    const image = new Image(); image.src = URL.createObjectURL(file); image.alt = 'Aperçu de l’image';
-    const remove = document.createElement('button'); remove.className = 'remove-image'; remove.type = 'button'; remove.ariaLabel = 'Retirer l’image'; remove.textContent = '×';
-    remove.onclick = () => { attachments.splice(index, 1); renderPreviews(); };
-    wrap.append(image, remove); previews.append(wrap);
-  });
+  previews.replaceChildren(); previews.hidden = !attachments.length;
+  attachments.forEach((file, index) => { const wrap = document.createElement('div'); wrap.className = 'preview'; const image = new Image(); image.src = URL.createObjectURL(file); image.alt = 'Image preview'; const remove = document.createElement('button'); remove.className = 'remove-image'; remove.type = 'button'; remove.ariaLabel = 'Remove image'; remove.textContent = '×'; remove.onclick = () => { attachments.splice(index, 1); renderPreviews(); }; wrap.append(image, remove); previews.append(wrap); });
 }
 
-async function loadMessages() {
-  const { data, error } = await supabase.from('messages').select('*').order('created_at');
-  if (error) throw error;
-  savedMessages = data; render();
-}
+async function loadMessages() { const { data, error } = await supabase.from('messages').select('*').order('created_at'); if (error) throw error; savedMessages = data; render(); }
+async function upload(file, folder = '') { const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg'; const name = `${folder}${crypto.randomUUID()}.${extension}`; const { error } = await supabase.storage.from('chat-images').upload(name, file, { contentType: file.type, upsert: false }); if (error) throw error; return supabase.storage.from('chat-images').getPublicUrl(name).data.publicUrl; }
 
-photoInput.addEventListener('change', () => {
-  const files = [...photoInput.files].filter(file => file.type.startsWith('image/') && file.size <= 5 * 1024 * 1024);
-  attachments.push(...files); photoInput.value = ''; renderPreviews();
-});
+document.querySelector('#profile-button').onclick = () => { profileName.value = profile.name; pendingAvatar = null; showAvatar(profilePreview, profile.name); profileDialog.showModal(); };
+document.querySelector('#close-profile').onclick = () => profileDialog.close();
+profilePhoto.onchange = () => { const file = profilePhoto.files[0]; if (!file) return; if (file.size > 5 * 1024 * 1024) return alert('The picture must be smaller than 5 MB.'); pendingAvatar = file; profilePreview.src = URL.createObjectURL(file); };
+profileForm.addEventListener('submit', async event => { event.preventDefault(); const name = profileName.value.trim(); if (!name) return; try { const avatar = pendingAvatar ? await upload(pendingAvatar, 'avatars/') : profile.avatar; profile = { name, avatar }; localStorage.setItem(profileKey, JSON.stringify(profile)); profileDialog.close(); } catch (error) { alert(`Unable to save the profile picture: ${error.message}`); } });
 
+photoInput.addEventListener('change', () => { const files = [...photoInput.files].filter(file => file.type.startsWith('image/') && file.size <= 5 * 1024 * 1024); attachments.push(...files); photoInput.value = ''; renderPreviews(); });
 field.addEventListener('input', () => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; });
 field.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); form.requestSubmit(); } });
-
 form.addEventListener('submit', async event => {
-  event.preventDefault();
-  const text = field.value.trim();
-  if (!text && !attachments.length) return;
+  event.preventDefault(); const text = field.value.trim(); if (!text && !attachments.length) return;
   const submit = form.querySelector('button[type="submit"]'); submit.disabled = true;
-  try {
-    const images = await Promise.all(attachments.map(async file => {
-      const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-      const name = `${crypto.randomUUID()}.${extension}`;
-      const { error } = await supabase.storage.from('chat-images').upload(name, file, { contentType: file.type, upsert: false });
-      if (error) throw error;
-      return supabase.storage.from('chat-images').getPublicUrl(name).data.publicUrl;
-    }));
-    const { error } = await supabase.from('messages').insert({ text, images });
-    if (error) throw error;
-    field.value = ''; field.style.height = 'auto'; attachments = []; renderPreviews(); await loadMessages();
-  } catch (error) {
-    alert(`Impossible d’envoyer le message : ${error.message}`);
-  } finally { submit.disabled = false; }
+  try { const images = await Promise.all(attachments.map(file => upload(file))); const { error } = await supabase.from('messages').insert({ text, images, author: profile.name, avatar: profile.avatar || null }); if (error) throw error; field.value = ''; field.style.height = 'auto'; attachments = []; renderPreviews(); await loadMessages(); } catch (error) { alert(`Unable to send the message: ${error.message}`); } finally { submit.disabled = false; }
 });
 
-if (!configured) {
-  showEmpty('Configurez Supabase dans supabase-config.js.');
-} else {
-  loadMessages().catch(error => showEmpty(`Erreur de connexion : ${error.message}`));
-  supabase.channel('messages-live').on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => loadMessages()).subscribe();
-}
+if (!configured) showEmpty('Configure Supabase in supabase-config.js.');
+else { loadMessages().catch(error => showEmpty(`Connection error: ${error.message}`)); supabase.channel('messages-live').on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => loadMessages()).subscribe(); }

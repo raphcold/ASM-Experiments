@@ -4,4 +4,8 @@
 2. Dans **Project Settings > API Keys**, copiez l’URL et la clé **Publishable** (ou `anon`) dans `supabase-config.js`. N’utilisez jamais de clé `secret` ou `service_role`.
 3. Envoyez les fichiers sur un dépôt GitHub. Dans **Settings > Pages**, choisissez **Deploy from a branch**, puis `main` / `root`.
 
+## Mettre à jour les profils
+
+Si le chat est déjà configuré, exécutez aussi `supabase-profile-update.sql` dans le SQL Editor de Supabase.
+
 La version actuelle est publique et anonyme : toute personne avec l’URL peut lire et envoyer des messages et images. Pour la rendre privée, il faut ajouter une connexion utilisateur et modifier les politiques Supabase.
