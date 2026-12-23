@@ -20,6 +20,7 @@ const viewProfileWebsite = document.querySelector('#view-profile-website');
 const editDialog = document.querySelector('#edit-dialog');
 const editForm = document.querySelector('#edit-form');
 const editText = document.querySelector('#edit-text');
+const editImages = document.querySelector('#edit-images');
 const deleteDialog = document.querySelector('#delete-dialog');
 const deleteForm = document.querySelector('#delete-form');
 const profileDialog = document.querySelector('#profile-dialog');
@@ -53,6 +54,7 @@ let profile = JSON.parse(localStorage.getItem(profileKey) || '{"name":"Anonymous
 let pendingAvatar = null;
 let currentUser = null;
 let messageBeingEdited = null;
+let imagesBeingEdited = [];
 let messageBeingDeleted = null;
 if (profile.name === 'Anonyme') profile.name = 'Anonymous';
 
@@ -117,7 +119,19 @@ function renderTextWithLinks(element, text) {
   renderMessageText(element, text.slice(lastIndex));
   return ids;
 }
-function showAvatar(image, name) { image.src = profile.avatar || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="100%" height="100%" fill="#5865f2"/><text x="50%" y="56%" dominant-baseline="middle" text-anchor="middle" fill="white" font-family="Arial" font-size="28">${initials(name)}</text></svg>`)}`; }
+function showAvatar(image, name) {
+  if (profile.avatar) { image.src = profile.avatar; return; }
+  image.removeAttribute('src');
+  document.fonts.load("500 28px 'Helvetica Neue Medium'").catch(() => {}).then(() => {
+    if (image.getAttribute('src')) return;
+    const canvas = document.createElement('canvas'); canvas.width = 80; canvas.height = 80;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.fillStyle = '#397aaa'; context.fillRect(0, 0, 80, 80);
+    context.fillStyle = '#fff'; context.font = "500 28px 'Helvetica Neue Medium', sans-serif"; context.textAlign = 'center'; context.textBaseline = 'middle'; context.fillText(initials(name), 40, 40);
+    image.src = canvas.toDataURL();
+  });
+}
 function showEmpty(text = 'Write the first message.') { const empty = document.createElement('div'); empty.className = 'empty'; const title = document.createElement('strong'); title.textContent = `Welcome to ${rooms[currentRoom]}`; empty.append(title, document.createTextNode(text)); messages.replaceChildren(empty); }
 function safeWebsite(value) { try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) ? url.href : ''; } catch { return ''; } }
 let profileRequest = 0;
@@ -179,7 +193,7 @@ function closeReactionPickers() { document.querySelectorAll('[data-reaction-pick
 document.addEventListener('click', event => { if (!event.target.closest('.reactions')) closeReactionPickers(); });
 document.querySelector('#close-edit').onclick = () => editDialog.close();
 document.querySelector('#cancel-edit').onclick = () => editDialog.close();
-editDialog.addEventListener('close', () => { editText.value = ''; messageBeingEdited = null; });
+editDialog.addEventListener('close', () => { editText.value = ''; editImages.replaceChildren(); imagesBeingEdited = []; messageBeingEdited = null; });
 document.querySelector('#close-delete').onclick = () => deleteDialog.close();
 document.querySelector('#close-image').onclick = () => imageDialog.close();
 imageDialog.addEventListener('click', event => { if (event.target === imageDialog) imageDialog.close(); });
@@ -187,7 +201,22 @@ imageDialog.addEventListener('close', () => { enlargedImage.removeAttribute('src
 document.querySelector('#cancel-delete').onclick = () => deleteDialog.close();
  [profileDialog, viewProfileDialog, editDialog, deleteDialog].forEach(dialog => dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); }));
 document.querySelector('#close-view-profile').onclick = () => viewProfileDialog.close();
-editForm.addEventListener('submit', async event => { event.preventDefault(); const text = editText.value.trim(); if (!text || !messageBeingEdited) return; const { error } = await supabase.from('messages').update({ text, updated_at: new Date().toISOString() }).eq('id', messageBeingEdited.id).eq('user_id', currentUser.id); if (error) return alert(error.message); editDialog.close(); messageBeingEdited = null; loadMessages(); });
+editForm.addEventListener('submit', async event => {
+  event.preventDefault(); const text = editText.value.trim();
+  if (!messageBeingEdited || !currentUser) return;
+  const removeEmptyMessage = !text && !imagesBeingEdited.length;
+  const editedMessage = messageBeingEdited, userId = currentUser.id, images = [...imagesBeingEdited];
+  const submit = editForm.querySelector('button[type="submit"]'); submit.disabled = true;
+  try {
+    const operation = removeEmptyMessage ? supabase.from('messages').delete() : supabase.from('messages').update({ text, images, updated_at: new Date().toISOString() });
+    const { data, error } = await operation.eq('id', editedMessage.id).eq('user_id', userId).select('id').maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error('The message could not be updated.');
+    if (editDialog.open && messageBeingEdited === editedMessage) editDialog.close();
+    if (currentUser?.id === userId) loadMessages();
+  } catch (error) { alert(`Unable to edit the message: ${error.message}`); }
+  finally { submit.disabled = false; }
+});
 deleteForm.addEventListener('submit', async event => { event.preventDefault(); if (!messageBeingDeleted) return; const { error } = await supabase.from('messages').delete().eq('id', messageBeingDeleted).eq('user_id', currentUser.id); if (error) return alert(error.message); deleteDialog.close(); messageBeingDeleted = null; loadMessages(); });
 
 function saveLastSeen() { if (currentUser) localStorage.setItem(`asm-chat-last-seen:${currentUser.id}`, JSON.stringify(lastSeen)); }
@@ -213,7 +242,17 @@ roomMenuList.addEventListener('click', event => { const button = event.target.cl
 document.addEventListener('click', event => { if (!event.target.closest('.room-menu')) closeRoomMenu(); });
 document.addEventListener('keydown', event => { if (event.key === 'Escape' && !roomMenuList.hidden) { closeRoomMenu(); roomMenuButton.focus(); } });
 async function toggleReaction(messageId, emoji, active) { const result = active ? await supabase.from('reactions').delete().eq('message_id', messageId).eq('emoji', emoji).eq('user_id', currentUser.id) : await supabase.from('reactions').insert({ message_id: messageId, emoji, user_id: currentUser.id }); if (result.error) return alert(result.error.message); loadMessages(); }
-function editMessage(message) { messageBeingEdited = message; editText.value = message.text; editDialog.showModal(); editText.focus(); }
+function renderEditImages() {
+  editImages.replaceChildren();
+  imagesBeingEdited.forEach((src, index) => {
+    const preview = document.createElement('div'); preview.className = 'edit-image';
+    const image = new Image(); image.src = src; image.alt = `Attached image ${index + 1}`;
+    const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'edit-image-remove'; remove.setAttribute('aria-label', `Remove image ${index + 1}`);
+    remove.onclick = () => { imagesBeingEdited.splice(index, 1); renderEditImages(); };
+    preview.append(image, remove); editImages.append(preview);
+  });
+}
+function editMessage(message) { messageBeingEdited = message; imagesBeingEdited = [...(message.images || [])]; editText.value = message.text || ''; renderEditImages(); editDialog.showModal(); editText.focus(); }
 function deleteMessage(messageId) { messageBeingDeleted = messageId; deleteDialog.showModal(); }
 async function loadProfile() {
   const { data, error } = await supabase.from('profiles').select('*').eq('id', currentUser.id).maybeSingle();
