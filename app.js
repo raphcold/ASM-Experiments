@@ -6,11 +6,16 @@ const field = document.querySelector('#message');
 const photoInput = document.querySelector('#photo');
 const previews = document.querySelector('#previews');
 const messages = document.querySelector('#messages');
-const profileDialog = document.querySelector('#profile-dialog');
 const profileForm = document.querySelector('#profile-form');
 const profileName = document.querySelector('#profile-name');
 const profilePhoto = document.querySelector('#profile-photo');
 const profilePreview = document.querySelector('#profile-preview');
+const editDialog = document.querySelector('#edit-dialog');
+const editForm = document.querySelector('#edit-form');
+const editText = document.querySelector('#edit-text');
+const deleteDialog = document.querySelector('#delete-dialog');
+const deleteForm = document.querySelector('#delete-form');
+const profileDialog = document.querySelector('#profile-dialog');
 const authButton = document.querySelector('#auth-button');
 const profileButton = document.querySelector('#profile-button');
 const configured = SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY;
@@ -22,13 +27,15 @@ let reactions = [];
 let profile = JSON.parse(localStorage.getItem(profileKey) || '{"name":"Anonymous","avatar":""}');
 let pendingAvatar = null;
 let currentUser = null;
+let messageBeingEdited = null;
+let messageBeingDeleted = null;
 if (profile.name === 'Anonyme') profile.name = 'Anonymous';
 
 function initials(name) { return name.trim().slice(0, 2).toUpperCase() || '?'; }
 function showAvatar(image, name) { image.src = profile.avatar || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="100%" height="100%" fill="#5865f2"/><text x="50%" y="56%" dominant-baseline="middle" text-anchor="middle" fill="white" font-family="Arial" font-size="28">${initials(name)}</text></svg>`)}`; }
 function showEmpty(text = 'Write the first message.') { messages.innerHTML = `<div class="empty"><strong>Welcome to # general</strong>${text}</div>`; }
 
-function render() {
+function render(scrollToBottom = false) {
   messages.replaceChildren();
   if (!savedMessages.length) return showEmpty();
   savedMessages.forEach((message) => {
@@ -42,12 +49,15 @@ function render() {
     const mine = currentUser && message.user_id === currentUser.id;
     const rowReactions = reactions.filter(reaction => reaction.message_id === message?.id);
     const reactionBox = document.createElement('div'); reactionBox.className = 'reactions';
-    ['👍🏼', '❤️', '😂', '💯', '🔥'].forEach(emoji => { const matching = rowReactions.filter(reaction => reaction.emoji === emoji); const button = document.createElement('button'); button.className = `reaction ${matching.some(reaction => reaction.user_id === currentUser?.id) ? 'active' : ''}`; button.textContent = `${emoji}${matching.length ? ` ${matching.length}` : ''}`; button.onclick = () => toggleReaction(message.id, emoji, matching.some(reaction => reaction.user_id === currentUser?.id)); reactionBox.append(button); });
-    content.append(reactionBox);
-    if (mine) { const actions = document.createElement('div'); actions.className = 'message-actions'; const edit = document.createElement('button'); edit.textContent = 'Edit'; edit.onclick = () => editMessage(message); const remove = document.createElement('button'); remove.textContent = 'Delete'; remove.onclick = () => deleteMessage(message.id); actions.append(edit, remove); content.append(actions); }
+    const picker = document.createElement('span'); picker.dataset.reactionPicker = 'true'; picker.hidden = true;
+    ['👍🏼', '❤️', '😂', '💯', '🔥'].forEach(emoji => { const matching = rowReactions.filter(reaction => reaction.emoji === emoji); if (matching.length) { const count = document.createElement('button'); count.className = `reaction ${matching.some(reaction => reaction.user_id === currentUser?.id) ? 'active' : ''}`; count.textContent = `${emoji} ${matching.length}`; count.onclick = () => toggleReaction(message.id, emoji, matching.some(reaction => reaction.user_id === currentUser?.id)); reactionBox.append(count); } const choice = document.createElement('button'); choice.className = 'reaction'; choice.textContent = emoji; choice.onclick = () => toggleReaction(message.id, emoji, matching.some(reaction => reaction.user_id === currentUser?.id)); picker.append(choice); });
+    const react = document.createElement('button'); react.className = 'reaction'; react.textContent = 'React'; react.onclick = (event) => { event.stopPropagation(); document.querySelectorAll('[data-reaction-picker]').forEach(menu => { if (menu !== picker) menu.hidden = true; }); picker.hidden = !picker.hidden; }; reactionBox.append(react, picker);
+    const toolbar = document.createElement('div'); toolbar.className = 'message-toolbar'; toolbar.append(reactionBox);
+    if (mine) { const actions = document.createElement('div'); actions.className = 'message-actions'; const edit = document.createElement('button'); edit.textContent = 'Edit'; edit.onclick = () => editMessage(message); const remove = document.createElement('button'); remove.textContent = 'Delete'; remove.onclick = () => deleteMessage(message.id); actions.append(edit, remove); toolbar.append(actions); }
+    content.querySelector('.message-meta').append(toolbar);
     messages.append(item);
   });
-  messages.scrollTop = messages.scrollHeight;
+  if (scrollToBottom) messages.scrollTop = messages.scrollHeight;
 }
 
 function renderPreviews() {
@@ -55,10 +65,20 @@ function renderPreviews() {
   attachments.forEach((file, index) => { const wrap = document.createElement('div'); wrap.className = 'preview'; const image = new Image(); image.src = URL.createObjectURL(file); image.alt = 'Image preview'; const remove = document.createElement('button'); remove.className = 'remove-image'; remove.type = 'button'; remove.ariaLabel = 'Remove image'; remove.textContent = '×'; remove.onclick = () => { attachments.splice(index, 1); renderPreviews(); }; wrap.append(image, remove); previews.append(wrap); });
 }
 
-async function loadMessages() { const { data, error } = await supabase.from('messages').select('*').order('created_at'); if (error) throw error; savedMessages = data; const ids = data.map(message => message.id); const result = ids.length ? await supabase.from('reactions').select('*').in('message_id', ids) : { data: [], error: null }; if (result.error) throw result.error; reactions = result.data; render(); }
+document.addEventListener('click', event => { if (!event.target.closest('.reactions')) document.querySelectorAll('[data-reaction-picker]').forEach(menu => { menu.hidden = true; }); });
+document.querySelector('#close-edit').onclick = () => editDialog.close();
+document.querySelector('#cancel-edit').onclick = () => editDialog.close();
+editDialog.addEventListener('close', () => { editText.value = ''; messageBeingEdited = null; });
+document.querySelector('#close-delete').onclick = () => deleteDialog.close();
+document.querySelector('#cancel-delete').onclick = () => deleteDialog.close();
+ [profileDialog, editDialog, deleteDialog].forEach(dialog => dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); }));
+editForm.addEventListener('submit', async event => { event.preventDefault(); const text = editText.value.trim(); if (!text || !messageBeingEdited) return; const { error } = await supabase.from('messages').update({ text, updated_at: new Date().toISOString() }).eq('id', messageBeingEdited.id).eq('user_id', currentUser.id); if (error) return alert(error.message); editDialog.close(); messageBeingEdited = null; loadMessages(); });
+deleteForm.addEventListener('submit', async event => { event.preventDefault(); if (!messageBeingDeleted) return; const { error } = await supabase.from('messages').delete().eq('id', messageBeingDeleted).eq('user_id', currentUser.id); if (error) return alert(error.message); deleteDialog.close(); messageBeingDeleted = null; loadMessages(); });
+
+async function loadMessages(scrollToBottom = false) { const { data, error } = await supabase.from('messages').select('*').order('created_at'); if (error) throw error; savedMessages = data; const ids = data.map(message => message.id); const result = ids.length ? await supabase.from('reactions').select('*').in('message_id', ids) : { data: [], error: null }; if (result.error) throw result.error; reactions = result.data; render(scrollToBottom); }
 async function toggleReaction(messageId, emoji, active) { const result = active ? await supabase.from('reactions').delete().eq('message_id', messageId).eq('emoji', emoji).eq('user_id', currentUser.id) : await supabase.from('reactions').insert({ message_id: messageId, emoji, user_id: currentUser.id }); if (result.error) return alert(result.error.message); loadMessages(); }
-async function editMessage(message) { const text = prompt('Edit message', message.text); if (text === null || !text.trim()) return; const { error } = await supabase.from('messages').update({ text: text.trim(), updated_at: new Date().toISOString() }).eq('id', message.id).eq('user_id', currentUser.id); if (error) return alert(error.message); loadMessages(); }
-async function deleteMessage(messageId) { if (!confirm('Delete this message?')) return; const { error } = await supabase.from('messages').delete().eq('id', messageId).eq('user_id', currentUser.id); if (error) return alert(error.message); loadMessages(); }
+function editMessage(message) { messageBeingEdited = message; editText.value = message.text; editDialog.showModal(); editText.focus(); }
+function deleteMessage(messageId) { messageBeingDeleted = messageId; deleteDialog.showModal(); }
 async function loadProfile() {
   const { data, error } = await supabase.from('profiles').select('username, avatar').eq('id', currentUser.id).maybeSingle();
   if (error) throw error;
@@ -82,7 +102,7 @@ field.addEventListener('keydown', event => { if (event.key === 'Enter' && !event
 form.addEventListener('submit', async event => {
   event.preventDefault(); const text = field.value.trim(); if (!text && !attachments.length) return;
   const submit = form.querySelector('button[type="submit"]'); submit.disabled = true;
-  try { if (!currentUser) throw new Error('Please sign in with Google first.'); const images = await Promise.all(attachments.map(file => upload(file))); const { error } = await supabase.from('messages').insert({ text, images, author: profile.name, avatar: profile.avatar || null, user_id: currentUser.id }); if (error) throw error; field.value = ''; field.style.height = 'auto'; attachments = []; renderPreviews(); await loadMessages(); } catch (error) { alert(`Unable to send the message: ${error.message}`); } finally { submit.disabled = false; }
+  try { if (!currentUser) throw new Error('Please sign in with Google first.'); const images = await Promise.all(attachments.map(file => upload(file))); const { error } = await supabase.from('messages').insert({ text, images, author: profile.name, avatar: profile.avatar || null, user_id: currentUser.id }); if (error) throw error; field.value = ''; field.style.height = 'auto'; attachments = []; renderPreviews(); await loadMessages(true); } catch (error) { alert(`Unable to send the message: ${error.message}`); } finally { submit.disabled = false; }
 });
 
 async function updateSession(session) {
