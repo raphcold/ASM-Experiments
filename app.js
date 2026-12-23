@@ -11,6 +11,8 @@ const profileForm = document.querySelector('#profile-form');
 const profileName = document.querySelector('#profile-name');
 const profilePhoto = document.querySelector('#profile-photo');
 const profilePreview = document.querySelector('#profile-preview');
+const authButton = document.querySelector('#auth-button');
+const profileButton = document.querySelector('#profile-button');
 const configured = SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY;
 const supabase = configured ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY) : null;
 const profileKey = 'asm-chat-profile';
@@ -18,6 +20,7 @@ let attachments = [];
 let savedMessages = [];
 let profile = JSON.parse(localStorage.getItem(profileKey) || '{"name":"Anonymous","avatar":""}');
 let pendingAvatar = null;
+let currentUser = null;
 if (profile.name === 'Anonyme') profile.name = 'Anonymous';
 
 function initials(name) { return name.trim().slice(0, 2).toUpperCase() || '?'; }
@@ -47,10 +50,10 @@ function renderPreviews() {
 async function loadMessages() { const { data, error } = await supabase.from('messages').select('*').order('created_at'); if (error) throw error; savedMessages = data; render(); }
 async function upload(file, folder = '') { const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg'; const name = `${folder}${crypto.randomUUID()}.${extension}`; const { error } = await supabase.storage.from('chat-images').upload(name, file, { contentType: file.type, upsert: false }); if (error) throw error; return supabase.storage.from('chat-images').getPublicUrl(name).data.publicUrl; }
 
-document.querySelector('#profile-button').onclick = () => { profileName.value = profile.name; pendingAvatar = null; showAvatar(profilePreview, profile.name); profileDialog.showModal(); };
+profileButton.onclick = () => { profileName.value = profile.name; pendingAvatar = null; showAvatar(profilePreview, profile.name); profileDialog.showModal(); };
 document.querySelector('#close-profile').onclick = () => profileDialog.close();
 profilePhoto.onchange = () => { const file = profilePhoto.files[0]; if (!file) return; if (file.size > 5 * 1024 * 1024) return alert('The picture must be smaller than 5 MB.'); pendingAvatar = file; profilePreview.src = URL.createObjectURL(file); };
-profileForm.addEventListener('submit', async event => { event.preventDefault(); const name = profileName.value.trim(); if (!name) return; try { const avatar = pendingAvatar ? await upload(pendingAvatar, 'avatars/') : profile.avatar; profile = { name, avatar }; localStorage.setItem(profileKey, JSON.stringify(profile)); profileDialog.close(); } catch (error) { alert(`Unable to save the profile picture: ${error.message}`); } });
+profileForm.addEventListener('submit', async event => { event.preventDefault(); const name = profileName.value.trim(); if (!name) return; try { const avatar = pendingAvatar ? await upload(pendingAvatar, 'avatars/') : profile.avatar; profile = { name, avatar }; localStorage.setItem(profileKey, JSON.stringify(profile)); await supabase.auth.updateUser({ data: { display_name: name, avatar_url: avatar } }); profileDialog.close(); } catch (error) { alert(`Unable to save the profile picture: ${error.message}`); } });
 
 photoInput.addEventListener('change', () => { const files = [...photoInput.files].filter(file => file.type.startsWith('image/') && file.size <= 5 * 1024 * 1024); attachments.push(...files); photoInput.value = ''; renderPreviews(); });
 field.addEventListener('input', () => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; });
@@ -58,8 +61,24 @@ field.addEventListener('keydown', event => { if (event.key === 'Enter' && !event
 form.addEventListener('submit', async event => {
   event.preventDefault(); const text = field.value.trim(); if (!text && !attachments.length) return;
   const submit = form.querySelector('button[type="submit"]'); submit.disabled = true;
-  try { const images = await Promise.all(attachments.map(file => upload(file))); const { error } = await supabase.from('messages').insert({ text, images, author: profile.name, avatar: profile.avatar || null }); if (error) throw error; field.value = ''; field.style.height = 'auto'; attachments = []; renderPreviews(); await loadMessages(); } catch (error) { alert(`Unable to send the message: ${error.message}`); } finally { submit.disabled = false; }
+  try { if (!currentUser) throw new Error('Please sign in with Google first.'); const images = await Promise.all(attachments.map(file => upload(file))); const { error } = await supabase.from('messages').insert({ text, images, author: profile.name, avatar: profile.avatar || null, user_id: currentUser.id }); if (error) throw error; field.value = ''; field.style.height = 'auto'; attachments = []; renderPreviews(); await loadMessages(); } catch (error) { alert(`Unable to send the message: ${error.message}`); } finally { submit.disabled = false; }
 });
 
+async function updateSession(session) {
+  currentUser = session?.user || null;
+  authButton.textContent = currentUser ? 'Sign out' : 'Continue with Google';
+  profileButton.disabled = !currentUser;
+  field.disabled = !currentUser;
+  form.querySelector('button[type="submit"]').disabled = !currentUser;
+  if (!currentUser) return showEmpty('Sign in with Google to join the chat.');
+  profile.name = currentUser.user_metadata?.display_name || currentUser.user_metadata?.full_name || profile.name;
+  profile.avatar = currentUser.user_metadata?.avatar_url || profile.avatar;
+  await loadMessages();
+}
+authButton.onclick = async () => {
+  if (currentUser) return supabase.auth.signOut();
+  const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}${location.pathname}` } });
+  if (error) alert(error.message);
+};
 if (!configured) showEmpty('Configure Supabase in supabase-config.js.');
-else { loadMessages().catch(error => showEmpty(`Connection error: ${error.message}`)); supabase.channel('messages-live').on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => loadMessages()).subscribe(); }
+else { supabase.auth.getSession().then(({ data }) => updateSession(data.session)); supabase.auth.onAuthStateChange((_event, session) => updateSession(session)); supabase.channel('messages-live').on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => currentUser && loadMessages()).subscribe(); }
