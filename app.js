@@ -18,6 +18,7 @@ const supabase = configured ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KE
 const profileKey = 'asm-chat-profile';
 let attachments = [];
 let savedMessages = [];
+let reactions = [];
 let profile = JSON.parse(localStorage.getItem(profileKey) || '{"name":"Anonymous","avatar":""}');
 let pendingAvatar = null;
 let currentUser = null;
@@ -30,13 +31,20 @@ function showEmpty(text = 'Write the first message.') { messages.innerHTML = `<d
 function render() {
   messages.replaceChildren();
   if (!savedMessages.length) return showEmpty();
-  savedMessages.forEach(({ text, images, created_at, author = 'Anonymous', avatar = '' }) => {
+  savedMessages.forEach((message) => {
+    const { text, images, created_at, author = 'Anonymous', avatar = '' } = message;
     const item = document.createElement('article'); item.className = 'message';
     const avatarBox = document.createElement('div'); avatarBox.className = 'avatar';
     if (avatar) { const image = new Image(); image.src = avatar; image.alt = `${author}'s profile picture`; avatarBox.replaceWith(image); image.className = 'avatar'; item.append(image); } else { avatarBox.textContent = initials(author); item.append(avatarBox); }
     const content = document.createElement('div'); content.innerHTML = `<div class="message-meta"><span class="author"></span><time class="time">${new Date(created_at).toLocaleString('fr-FR')}</time></div>`; content.querySelector('.author').textContent = author; item.append(content);
     if (text) { const paragraph = document.createElement('p'); paragraph.className = 'text'; paragraph.textContent = text; content.append(paragraph); }
     if (images?.length) { const grid = document.createElement('div'); grid.className = 'image-grid'; images.forEach(src => { const image = new Image(); image.src = src; image.alt = 'Shared image'; grid.append(image); }); content.append(grid); }
+    const mine = currentUser && message.user_id === currentUser.id;
+    const rowReactions = reactions.filter(reaction => reaction.message_id === message?.id);
+    const reactionBox = document.createElement('div'); reactionBox.className = 'reactions';
+    ['👍🏼', '❤️', '😂', '💯', '🔥'].forEach(emoji => { const matching = rowReactions.filter(reaction => reaction.emoji === emoji); const button = document.createElement('button'); button.className = `reaction ${matching.some(reaction => reaction.user_id === currentUser?.id) ? 'active' : ''}`; button.textContent = `${emoji}${matching.length ? ` ${matching.length}` : ''}`; button.onclick = () => toggleReaction(message.id, emoji, matching.some(reaction => reaction.user_id === currentUser?.id)); reactionBox.append(button); });
+    content.append(reactionBox);
+    if (mine) { const actions = document.createElement('div'); actions.className = 'message-actions'; const edit = document.createElement('button'); edit.textContent = 'Edit'; edit.onclick = () => editMessage(message); const remove = document.createElement('button'); remove.textContent = 'Delete'; remove.onclick = () => deleteMessage(message.id); actions.append(edit, remove); content.append(actions); }
     messages.append(item);
   });
   messages.scrollTop = messages.scrollHeight;
@@ -47,7 +55,10 @@ function renderPreviews() {
   attachments.forEach((file, index) => { const wrap = document.createElement('div'); wrap.className = 'preview'; const image = new Image(); image.src = URL.createObjectURL(file); image.alt = 'Image preview'; const remove = document.createElement('button'); remove.className = 'remove-image'; remove.type = 'button'; remove.ariaLabel = 'Remove image'; remove.textContent = '×'; remove.onclick = () => { attachments.splice(index, 1); renderPreviews(); }; wrap.append(image, remove); previews.append(wrap); });
 }
 
-async function loadMessages() { const { data, error } = await supabase.from('messages').select('*').order('created_at'); if (error) throw error; savedMessages = data; render(); }
+async function loadMessages() { const { data, error } = await supabase.from('messages').select('*').order('created_at'); if (error) throw error; savedMessages = data; const ids = data.map(message => message.id); const result = ids.length ? await supabase.from('reactions').select('*').in('message_id', ids) : { data: [], error: null }; if (result.error) throw result.error; reactions = result.data; render(); }
+async function toggleReaction(messageId, emoji, active) { const result = active ? await supabase.from('reactions').delete().eq('message_id', messageId).eq('emoji', emoji).eq('user_id', currentUser.id) : await supabase.from('reactions').insert({ message_id: messageId, emoji, user_id: currentUser.id }); if (result.error) return alert(result.error.message); loadMessages(); }
+async function editMessage(message) { const text = prompt('Edit message', message.text); if (text === null || !text.trim()) return; const { error } = await supabase.from('messages').update({ text: text.trim(), updated_at: new Date().toISOString() }).eq('id', message.id).eq('user_id', currentUser.id); if (error) return alert(error.message); loadMessages(); }
+async function deleteMessage(messageId) { if (!confirm('Delete this message?')) return; const { error } = await supabase.from('messages').delete().eq('id', messageId).eq('user_id', currentUser.id); if (error) return alert(error.message); loadMessages(); }
 async function loadProfile() {
   const { data, error } = await supabase.from('profiles').select('username, avatar').eq('id', currentUser.id).maybeSingle();
   if (error) throw error;
