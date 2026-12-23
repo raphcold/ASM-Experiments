@@ -1,0 +1,187 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './supabase-config.js';
+
+const form = document.querySelector('#composer');
+const field = document.querySelector('#message');
+const photoInput = document.querySelector('#photo');
+const previews = document.querySelector('#previews');
+const messages = document.querySelector('#messages');
+const profileForm = document.querySelector('#profile-form');
+const profileName = document.querySelector('#profile-name');
+const profilePhoto = document.querySelector('#profile-photo');
+const profilePreview = document.querySelector('#profile-preview');
+const profileBio = document.querySelector('#profile-bio');
+const profileWebsite = document.querySelector('#profile-website');
+const viewProfileDialog = document.querySelector('#view-profile-dialog');
+const viewProfileAvatar = document.querySelector('#view-profile-avatar');
+const viewProfileName = document.querySelector('#view-profile-name');
+const viewProfileBio = document.querySelector('#view-profile-bio');
+const viewProfileWebsite = document.querySelector('#view-profile-website');
+const editDialog = document.querySelector('#edit-dialog');
+const editForm = document.querySelector('#edit-form');
+const editText = document.querySelector('#edit-text');
+const deleteDialog = document.querySelector('#delete-dialog');
+const deleteForm = document.querySelector('#delete-form');
+const profileDialog = document.querySelector('#profile-dialog');
+const imageDialog = document.querySelector('#image-dialog');
+const enlargedImage = document.querySelector('#enlarged-image');
+const authButton = document.querySelector('#auth-button');
+const welcomeAuthButton = document.querySelector('#welcome-auth-button');
+const welcome = document.querySelector('#welcome');
+const chat = document.querySelector('#chat');
+const profileButton = document.querySelector('#profile-button');
+const headerAvatar = document.querySelector('#header-avatar');
+const roomMenuButton = document.querySelector('#room-menu-button');
+const roomMenuList = document.querySelector('#room-menu-list');
+const roomTitle = document.querySelector('#room-title');
+const rooms = { general: 'General', creations: 'Share your creations' };
+let currentRoom = 'general';
+let messagesRequest = 0;
+const configured = SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY;
+const supabase = configured ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY) : null;
+const profileKey = 'asm-chat-profile';
+let attachments = [];
+let savedMessages = [];
+let reactions = [];
+let profile = JSON.parse(localStorage.getItem(profileKey) || '{"name":"Anonymous","avatar":""}');
+let pendingAvatar = null;
+let currentUser = null;
+let messageBeingEdited = null;
+let messageBeingDeleted = null;
+if (profile.name === 'Anonyme') profile.name = 'Anonymous';
+
+function initials(name) { return name.trim().slice(0, 2).toUpperCase() || '?'; }
+function showAvatar(image, name) { image.src = profile.avatar || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="100%" height="100%" fill="#5865f2"/><text x="50%" y="56%" dominant-baseline="middle" text-anchor="middle" fill="white" font-family="Arial" font-size="28">${initials(name)}</text></svg>`)}`; }
+function showEmpty(text = 'Write the first message.') { const empty = document.createElement('div'); empty.className = 'empty'; const title = document.createElement('strong'); title.textContent = `Welcome to ${rooms[currentRoom]}`; empty.append(title, document.createTextNode(text)); messages.replaceChildren(empty); }
+function safeWebsite(value) { try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) ? url.href : ''; } catch { return ''; } }
+let profileRequest = 0;
+async function openProfile(message) {
+  const request = ++profileRequest;
+  const display = (name, avatar, bio = '', website = '') => {
+    viewProfileName.textContent = name || 'Anonymous';
+    viewProfileAvatar.replaceChildren();
+    if (avatar) { const image = new Image(); image.src = avatar; image.alt = ''; viewProfileAvatar.append(image); }
+    else viewProfileAvatar.textContent = initials(name || 'Anonymous');
+    viewProfileBio.textContent = bio || 'No bio yet.';
+    const url = safeWebsite(website);
+    viewProfileWebsite.hidden = !url;
+    viewProfileWebsite.textContent = url;
+    if (url) viewProfileWebsite.href = url; else viewProfileWebsite.removeAttribute('href');
+  };
+  display(message.author, message.avatar);
+  if (!viewProfileDialog.open) viewProfileDialog.showModal();
+  if (!message.user_id) return;
+  const { data, error } = await supabase.from('profiles').select('*').eq('id', message.user_id).maybeSingle();
+  if (request !== profileRequest || !viewProfileDialog.open) return;
+  if (error) { viewProfileBio.textContent = 'Unable to load this profile.'; return; }
+  if (data) display(data.username, data.avatar, data.bio, data.website);
+}
+viewProfileDialog.addEventListener('close', () => { profileRequest++; });
+
+function render(scrollToBottom = false) {
+  messages.replaceChildren();
+  if (!savedMessages.length) return showEmpty();
+  savedMessages.forEach((message) => {
+    const { text, images, created_at, author = 'Anonymous', avatar = '' } = message;
+    const item = document.createElement('article'); item.className = 'message';
+    const avatarBox = document.createElement('button'); avatarBox.type = 'button'; avatarBox.className = 'avatar message-avatar'; avatarBox.setAttribute('aria-label', `View ${author}'s profile`);
+    if (avatar) { const image = new Image(); image.src = avatar; image.alt = ''; avatarBox.append(image); } else { avatarBox.textContent = initials(author); }
+    avatarBox.onclick = () => openProfile(message); item.append(avatarBox);
+    const content = document.createElement('div'); content.innerHTML = `<div class="message-meta"><span class="author"></span><time class="time">${new Date(created_at).toLocaleString('fr-FR')}</time></div>`; content.querySelector('.author').textContent = author; item.append(content);
+    if (text) { const paragraph = document.createElement('p'); paragraph.className = 'text'; paragraph.textContent = text; content.append(paragraph); }
+    if (images?.length) { const grid = document.createElement('div'); grid.className = 'image-grid'; images.forEach(src => { const button = document.createElement('button'); button.type = 'button'; button.className = 'image-open'; button.setAttribute('aria-label', 'Enlarge shared image'); const image = new Image(); image.src = src; image.alt = ''; button.append(image); button.onclick = () => { enlargedImage.src = src; imageDialog.showModal(); }; grid.append(button); }); content.append(grid); }
+    const mine = currentUser && message.user_id === currentUser.id;
+    const rowReactions = reactions.filter(reaction => reaction.message_id === message?.id);
+    const reactionBox = document.createElement('div'); reactionBox.className = 'reactions';
+    const picker = document.createElement('span'); picker.dataset.reactionPicker = 'true'; picker.hidden = true;
+    ['👍🏼', '❤️', '😂', '💯', '🔥'].forEach(emoji => { const matching = rowReactions.filter(reaction => reaction.emoji === emoji); if (matching.length) { const count = document.createElement('button'); count.className = `reaction ${matching.some(reaction => reaction.user_id === currentUser?.id) ? 'active' : ''}`; count.textContent = `${emoji} ${matching.length}`; count.onclick = () => toggleReaction(message.id, emoji, matching.some(reaction => reaction.user_id === currentUser?.id)); reactionBox.append(count); } const choice = document.createElement('button'); choice.className = 'reaction'; choice.textContent = emoji; choice.onclick = () => toggleReaction(message.id, emoji, matching.some(reaction => reaction.user_id === currentUser?.id)); picker.append(choice); });
+    const react = document.createElement('button'); react.className = 'reaction'; react.textContent = 'React'; react.onclick = (event) => { event.stopPropagation(); document.querySelectorAll('[data-reaction-picker]').forEach(menu => { if (menu !== picker) menu.hidden = true; }); picker.hidden = !picker.hidden; }; reactionBox.append(react, picker);
+    const toolbar = document.createElement('div'); toolbar.className = 'message-toolbar'; toolbar.append(reactionBox);
+    if (mine) { const actions = document.createElement('div'); actions.className = 'message-actions'; const edit = document.createElement('button'); edit.textContent = 'Edit'; edit.onclick = () => editMessage(message); const remove = document.createElement('button'); remove.textContent = 'Delete'; remove.onclick = () => deleteMessage(message.id); actions.append(edit, remove); toolbar.append(actions); }
+    content.querySelector('.message-meta').append(toolbar);
+    messages.append(item);
+  });
+  if (scrollToBottom) messages.scrollTop = messages.scrollHeight;
+}
+
+function renderPreviews() {
+  previews.replaceChildren(); previews.hidden = !attachments.length;
+  attachments.forEach((file, index) => { const wrap = document.createElement('div'); wrap.className = 'preview'; const image = new Image(); image.src = URL.createObjectURL(file); image.alt = 'Image preview'; const remove = document.createElement('button'); remove.className = 'remove-image'; remove.type = 'button'; remove.ariaLabel = 'Remove image'; remove.textContent = '×'; remove.onclick = () => { attachments.splice(index, 1); renderPreviews(); }; wrap.append(image, remove); previews.append(wrap); });
+}
+
+document.addEventListener('click', event => { if (!event.target.closest('.reactions')) document.querySelectorAll('[data-reaction-picker]').forEach(menu => { menu.hidden = true; }); });
+document.querySelector('#close-edit').onclick = () => editDialog.close();
+document.querySelector('#cancel-edit').onclick = () => editDialog.close();
+editDialog.addEventListener('close', () => { editText.value = ''; messageBeingEdited = null; });
+document.querySelector('#close-delete').onclick = () => deleteDialog.close();
+document.querySelector('#close-image').onclick = () => imageDialog.close();
+imageDialog.addEventListener('click', event => { if (event.target === imageDialog) imageDialog.close(); });
+imageDialog.addEventListener('close', () => { enlargedImage.removeAttribute('src'); });
+document.querySelector('#cancel-delete').onclick = () => deleteDialog.close();
+ [profileDialog, viewProfileDialog, editDialog, deleteDialog].forEach(dialog => dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); }));
+document.querySelector('#close-view-profile').onclick = () => viewProfileDialog.close();
+editForm.addEventListener('submit', async event => { event.preventDefault(); const text = editText.value.trim(); if (!text || !messageBeingEdited) return; const { error } = await supabase.from('messages').update({ text, updated_at: new Date().toISOString() }).eq('id', messageBeingEdited.id).eq('user_id', currentUser.id); if (error) return alert(error.message); editDialog.close(); messageBeingEdited = null; loadMessages(); });
+deleteForm.addEventListener('submit', async event => { event.preventDefault(); if (!messageBeingDeleted) return; const { error } = await supabase.from('messages').delete().eq('id', messageBeingDeleted).eq('user_id', currentUser.id); if (error) return alert(error.message); deleteDialog.close(); messageBeingDeleted = null; loadMessages(); });
+
+async function loadMessages(scrollToBottom = false) { const room = currentRoom; const request = ++messagesRequest; const { data, error } = await supabase.from('messages').select('*').eq('room', room).order('created_at'); if (request !== messagesRequest || !currentUser) return; if (error) { showEmpty('Unable to load messages. Check that the chat rooms database update has been applied.'); console.error(error); return; } const ids = data.map(message => message.id); const result = ids.length ? await supabase.from('reactions').select('*').in('message_id', ids) : { data: [], error: null }; if (request !== messagesRequest || !currentUser) return; if (result.error) { showEmpty('Unable to load reactions.'); console.error(result.error); return; } savedMessages = data; reactions = result.data; render(scrollToBottom); }
+function closeRoomMenu() { roomMenuList.hidden = true; roomMenuButton.setAttribute('aria-expanded', 'false'); }
+roomMenuButton.onclick = () => { const opening = roomMenuList.hidden; roomMenuList.hidden = !opening; roomMenuButton.setAttribute('aria-expanded', String(opening)); };
+roomMenuList.addEventListener('click', event => { const button = event.target.closest('[data-room]'); if (!button) return; closeRoomMenu(); if (button.dataset.room === currentRoom) return; currentRoom = button.dataset.room; roomTitle.textContent = rooms[currentRoom]; roomMenuList.querySelectorAll('[data-room]').forEach(item => item.setAttribute('aria-current', String(item === button))); savedMessages = []; reactions = []; messages.replaceChildren(); showEmpty('Loading messages…'); loadMessages(true); });
+document.addEventListener('click', event => { if (!event.target.closest('.room-menu')) closeRoomMenu(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && !roomMenuList.hidden) { closeRoomMenu(); roomMenuButton.focus(); } });
+async function toggleReaction(messageId, emoji, active) { const result = active ? await supabase.from('reactions').delete().eq('message_id', messageId).eq('emoji', emoji).eq('user_id', currentUser.id) : await supabase.from('reactions').insert({ message_id: messageId, emoji, user_id: currentUser.id }); if (result.error) return alert(result.error.message); loadMessages(); }
+function editMessage(message) { messageBeingEdited = message; editText.value = message.text; editDialog.showModal(); editText.focus(); }
+function deleteMessage(messageId) { messageBeingDeleted = messageId; deleteDialog.showModal(); }
+async function loadProfile() {
+  const { data, error } = await supabase.from('profiles').select('*').eq('id', currentUser.id).maybeSingle();
+  if (error) throw error;
+  if (data) { profile = { name: data.username, avatar: data.avatar || '', bio: data.bio || '', website: data.website || '' }; return; }
+  const name = currentUser.user_metadata?.full_name || currentUser.user_metadata?.name || currentUser.email?.split('@')[0] || 'Anonymous';
+  const avatar = currentUser.user_metadata?.avatar_url || '';
+  const { error: saveError } = await supabase.from('profiles').insert({ id: currentUser.id, username: name, avatar });
+  if (saveError) throw saveError;
+  profile = { name, avatar };
+}
+async function upload(file, folder = '') { const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg'; const name = `${folder}${crypto.randomUUID()}.${extension}`; const { error } = await supabase.storage.from('chat-images').upload(name, file, { contentType: file.type, upsert: false }); if (error) throw error; return supabase.storage.from('chat-images').getPublicUrl(name).data.publicUrl; }
+
+profileButton.onclick = () => { profileName.value = profile.name; profileBio.value = profile.bio || ''; profileWebsite.value = profile.website || ''; pendingAvatar = null; showAvatar(profilePreview, profile.name); profileDialog.showModal(); };
+document.querySelector('#close-profile').onclick = () => profileDialog.close();
+profilePhoto.onchange = () => { const file = profilePhoto.files[0]; if (!file) return; if (file.size > 5 * 1024 * 1024) return alert('The picture must be smaller than 5 MB.'); pendingAvatar = file; profilePreview.src = URL.createObjectURL(file); };
+profileForm.addEventListener('submit', async event => { event.preventDefault(); const name = profileName.value.trim(); if (!name) return; const website = profileWebsite.value.trim(); if (website && !safeWebsite(website)) { profileWebsite.setCustomValidity('Please enter an http or https URL.'); profileWebsite.reportValidity(); return; } try { const avatar = pendingAvatar ? await upload(pendingAvatar, 'avatars/') : profile.avatar; const bio = profileBio.value.trim(); const { error } = await supabase.from('profiles').upsert({ id: currentUser.id, username: name, avatar, bio, website, updated_at: new Date().toISOString() }); if (error) throw error; profile = { name, avatar, bio, website }; showAvatar(headerAvatar, profile.name); localStorage.setItem(profileKey, JSON.stringify(profile)); profileDialog.close(); } catch (error) { alert(`Unable to save your profile: ${error.message}`); } });
+profileWebsite.addEventListener('input', () => profileWebsite.setCustomValidity(''));
+
+photoInput.addEventListener('change', () => { const files = [...photoInput.files].filter(file => file.type.startsWith('image/') && file.size <= 5 * 1024 * 1024); attachments.push(...files); photoInput.value = ''; renderPreviews(); });
+field.addEventListener('input', () => { field.style.height = 'auto'; field.style.height = `${field.scrollHeight}px`; });
+field.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); form.requestSubmit(); } });
+form.addEventListener('submit', async event => {
+  event.preventDefault(); const text = field.value.trim(); if (!text && !attachments.length) return;
+  const submit = form.querySelector('button[type="submit"]'); submit.disabled = true;
+  closeRoomMenu(); roomMenuButton.disabled = true;
+  const room = currentRoom;
+  try { if (!currentUser) throw new Error('Please sign in with Google first.'); const images = await Promise.all(attachments.map(file => upload(file))); const { error } = await supabase.from('messages').insert({ text, images, author: profile.name, avatar: profile.avatar || null, user_id: currentUser.id, room }); if (error) throw error; field.value = ''; field.style.height = 'auto'; attachments = []; renderPreviews(); if (room === currentRoom) await loadMessages(true); } catch (error) { alert(`Unable to send the message: ${error.message}`); } finally { submit.disabled = !currentUser; roomMenuButton.disabled = false; }
+});
+
+async function updateSession(session) {
+  currentUser = session?.user || null;
+  if (!currentUser) { messagesRequest++; closeRoomMenu(); }
+  welcome.hidden = !!currentUser;
+  chat.hidden = !currentUser;
+  authButton.textContent = currentUser ? 'Sign out' : 'Continue with Google';
+  profileButton.disabled = !currentUser;
+  field.disabled = !currentUser;
+  form.querySelector('button[type="submit"]').disabled = !currentUser;
+  if (!currentUser) return showEmpty('Sign in with Google to join the chat.');
+  await loadProfile();
+  showAvatar(headerAvatar, profile.name);
+  await loadMessages();
+}
+async function handleAuth() {
+  if (!supabase) return alert('Configure Supabase in supabase-config.js.');
+  if (currentUser) return supabase.auth.signOut();
+  const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: `${location.origin}${location.pathname}` } });
+  if (error) alert(error.message);
+}
+authButton.onclick = handleAuth;
+welcomeAuthButton.onclick = handleAuth;
+if (!configured) showEmpty('Configure Supabase in supabase-config.js.');
+else { supabase.auth.getSession().then(({ data }) => updateSession(data.session)); supabase.auth.onAuthStateChange((_event, session) => updateSession(session)); supabase.channel('messages-live').on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => currentUser && loadMessages()).subscribe(); }
